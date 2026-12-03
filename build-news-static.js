@@ -1,6 +1,7 @@
 /**
  * 根据 news-data.json 为 internal/event 类型新闻生成静态 HTML（便于搜索引擎收录）
  * 运行：node build-news-static.js
+ * 自检：node --test build-news-static.test.js
  */
 const fs = require('fs');
 const path = require('path');
@@ -16,6 +17,29 @@ const DEFAULT_OG_IMAGE = `${BASE}/hero-bg.jpg`;
 const TITLE_SUFFIX = '｜ニューライフ開発株式会社';
 /** 整条 <title>（标题部分 + 后缀）的上限。日文按 1 字计。 */
 const TITLE_MAX_CHARS = 60;
+/** meta / og / twitter / JSON-LD description 的上限。按 Unicode 码位计，不含半个括号。 */
+const DESC_LIMIT = 160;
+const SENTENCE_END = new Set(['。', '！', '？', '!', '?']);
+const BRACKET_PAIRS = [
+  ['（', '）'],
+  ['(', ')'],
+  ['「', '」'],
+  ['『', '』'],
+  ['【', '】'],
+  ['[', ']'],
+];
+const OPEN_BRACKET = new Map(BRACKET_PAIRS);
+const CLOSE_BRACKET = new Map(BRACKET_PAIRS.map(([open, close]) => [close, open]));
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+/** 首页和新闻列表的正文会随新闻更新被脚本改写。 */
+const NEWS_LIST_PAGES = new Set(['index.html', 'news.html']);
 
 function escapeHtml(s) {
   if (!s) return '';
@@ -41,9 +65,65 @@ function formatNewsTitleHtml(title) {
   return `${withBreaks}<span class="title-nowrap">${escapeHtml(tail)}</span>`;
 }
 
+function decodeHtmlEntities(value) {
+  return String(value).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]+);/g, (full, body) => {
+    if (body[0] === '#') {
+      const hex = body[1] === 'x' || body[1] === 'X';
+      const codePoint = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
+      if (!Number.isFinite(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return full;
+      return String.fromCodePoint(codePoint);
+    }
+    return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, body) ? NAMED_ENTITIES[body] : full;
+  });
+}
+
+function openBrackets(chars, endExclusive) {
+  const stack = [];
+  for (let i = 0; i < endExclusive; i++) {
+    const ch = chars[i];
+    if (OPEN_BRACKET.has(ch)) {
+      stack.push(ch);
+    } else if (
+      CLOSE_BRACKET.has(ch) &&
+      stack.length &&
+      stack[stack.length - 1] === CLOSE_BRACKET.get(ch)
+    ) {
+      stack.pop();
+    }
+  }
+  return stack;
+}
+
+/**
+ * 在 limit 以内按句号等断点截断。没有断点时切断并加上「…」，
+ * 且不留下未闭合的括号。断点本身必须落在括号配平的位置。
+ */
+function truncateDescription(text, limit = DESC_LIMIT) {
+  const chars = Array.from(String(text || ''));
+  if (chars.length <= limit) return chars.join('');
+
+  let best = -1;
+  const scanTo = Math.min(chars.length, limit);
+  for (let i = 0; i < scanTo; i++) {
+    if (!SENTENCE_END.has(chars[i])) continue;
+    const end = i + 1;
+    if (openBrackets(chars, end).length === 0) best = end;
+  }
+  if (best > 0) return chars.slice(0, best).join('');
+
+  let end = Math.min(chars.length, limit - 1);
+  while (end > 0 && openBrackets(chars, end).length > 0) end -= 1;
+  const body = chars.slice(0, end).join('').replace(/\s+$/u, '');
+  return `${body}…`;
+}
+
 function stripHtml(html) {
   if (!html) return '';
-  return String(html).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+  // 先去标签再解码。若先把 &lt; 解成 <，后面的标签正则会把正文吃掉。
+  const withoutTags = String(html).replace(/<[^>]+>/g, ' ');
+  const decoded = decodeHtmlEntities(withoutTags);
+  const text = decoded.replace(/\s+/g, ' ').trim();
+  return truncateDescription(text, DESC_LIMIT);
 }
 
 function parseDateToIso(dateStr) {
@@ -74,6 +154,8 @@ function extractFirstImage(content) {
  * sitemap 的 lastmod 必须稳定，不能用文件 mtime。
  * clone / checkout 会把 mtime 改成检出时刻，上次运行曾因此把固定页的 lastmod 全部改掉。
  * 这里取该文件最后一次 git 提交的提交者日期（%cI 前 10 位，与运行环境时区无关）。
+ * 首页和 news.html 不用这个日期：脚本在同一次更新里先改文件、后提交，
+ * git log 只能看到上一篇新闻的提交日，lastmod 会稳定地晚一周。
  */
 function gitLastmod(relativePath) {
   let out = '';
@@ -106,6 +188,24 @@ function publishLastmod(dateStr) {
     throw new Error(`新闻日期无法解析，拒绝写入 sitemap：${dateStr}`);
   }
   return iso;
+}
+
+/** 新闻列表页的 lastmod：最新一条新闻的发布日，而不是这两个文件的上次提交日。 */
+function latestPublishLastmod(items) {
+  let latest = '';
+  for (const item of items || []) {
+    const iso = publishLastmod(item.date);
+    if (iso > latest) latest = iso;
+  }
+  if (!latest) {
+    throw new Error('没有可用的新闻发布日，无法写入首页和 news.html 的 lastmod');
+  }
+  return latest;
+}
+
+function fixedPageLastmod(file, latestNewsDate, readGitLastmod) {
+  if (NEWS_LIST_PAGES.has(file)) return latestNewsDate;
+  return readGitLastmod(file);
 }
 
 function charCount(s) {
@@ -288,6 +388,7 @@ function markOrphanNewsPages(activeIds) {
   }
 }
 
+function main() {
 if (!fs.existsSync(NEWS_DIR)) {
   fs.mkdirSync(NEWS_DIR, { recursive: true });
 }
@@ -393,7 +494,7 @@ ${innerHtml}
 // 应被收录的固定页。不收录：noindex 页（premium-medical*、news-detail、404、已下架旧新闻）、
 // 以及站内没有链接、社长尚未决定是否公开的 service-beauty / service-trade / service-welfare。
 // PDF 是首页、指南页和相关新闻里实际链接的公开文件，与指南页一起交给搜索引擎。
-const fixedUrls = [
+const fixedPageSources = [
   { loc: `${BASE}/`, file: 'index.html', changefreq: 'weekly', priority: '1.0' },
   { loc: `${BASE}/news.html`, file: 'news.html', changefreq: 'weekly', priority: '0.9' },
   { loc: `${BASE}/service-asset.html`, file: 'service-asset.html', changefreq: 'monthly', priority: '0.8' },
@@ -403,7 +504,12 @@ const fixedUrls = [
   { loc: `${BASE}/keiei-kanri.html`, file: 'keiei-kanri.html', changefreq: 'monthly', priority: '0.8' },
   { loc: `${BASE}/privacy-policy.html`, file: 'privacy-policy.html', changefreq: 'yearly', priority: '0.3' },
   { loc: `${BASE}/docs/keiei-kanri-guide-2026.pdf`, file: 'docs/keiei-kanri-guide-2026.pdf', changefreq: 'monthly', priority: '0.6' },
-].map((u) => ({ ...u, lastmod: gitLastmod(u.file) }));
+];
+const latestNewsDate = latestPublishLastmod(data);
+const fixedUrls = fixedPageSources.map((u) => ({
+  ...u,
+  lastmod: fixedPageLastmod(u.file, latestNewsDate, gitLastmod),
+}));
 
 const newsUrls = items.map((item) => ({
   loc: `${BASE}/news/${item.id}.html`,
@@ -451,3 +557,17 @@ injectBetweenMarkers(
 markOrphanNewsPages(activeIds);
 
 console.log('Done. Generated', items.length, 'static news pages.');
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  escapeHtml,
+  stripHtml,
+  truncateDescription,
+  publishLastmod,
+  latestPublishLastmod,
+  fixedPageLastmod,
+};
