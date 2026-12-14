@@ -1,5 +1,13 @@
 [
   {
+    "id": "n_20261214_1",
+    "type": "event",
+    "date": "2026.12.14",
+    "tag": "ニュース",
+    "title": "【ニュース】住宅価格指数、8月は前月比1.9%減——国交省",
+    "content": "<div class=\"article-lead\" style=\"font-weight: bold; color: #555; margin-bottom: 30px; padding: 15px; background: #f9f9f9; border-left: 5px solid #1a2a3a;\">国土交通省は2026年12月11日、不動産価格指数（令和8年8月分・令和8年第2四半期分）を公表しました。8月の全国の住宅総合（季節調整値、2010年平均＝100）は148.6で、前月比1.9％減少しました。</div>\n<p>種別ごとの内訳は、住宅地118.2（前月比4.1％減）、戸建住宅122.6（同2.5％減）、マンション（区分所有）232.2（同0.2％増）でした。</p>\n<p>あわせて公表された令和8年第2四半期の商業用不動産総合（季節調整値）は150.3で、前期比0.4％増加しました。店舗は166.6（前期比1.8％増）、オフィスは178.4（同0.2％増）、マンション・アパート（一棟）は177.4（同0.8％減）です。</p>\n<p>各数値は速報値で、初回公表後3か月間は改訂が行われます。月ごとの変動もあるため、売買や資産の見直しを考える際は、継続的な推移とあわせて確認することが参考になります。</p>\n<p>※本記事は公表資料の紹介であり、特定の取引や投資を推奨するものではありません。</p>\n<hr style=\"margin: 40px 0; border: 0; border-top: 1px solid #eee;\">\n<p style=\"color:#666; font-size: 0.95em;\"><strong>出典：</strong><br>・国土交通省 報道発表資料「不動産価格指数（令和８年８月・令和８年第２四半期分）を公表」（2026年12月11日）<br><a href=\"https://www.mlit.go.jp/report/press/tochi_fudousan_kensetsugyo05_hh_000001_00284.html\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#1a6b8a; text-decoration:underline;\">https://www.mlit.go.jp/report/press/tochi_fudousan_kensetsugyo05_hh_000001_00284.html</a><br>・国土交通省「不動産価格指数」<br><a href=\"https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000085.html\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#1a6b8a; text-decoration:underline;\">https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000085.html</a></p>"
+  },
+  {
     "id": "n_20261207_1",
     "type": "event",
     "date": "2026.12.7",
